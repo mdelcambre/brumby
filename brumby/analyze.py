@@ -129,7 +129,7 @@ def get_artifacts(
             release_files = get_release_files(package, version)
     else:
         release_files = get_release_files(package, version)
-    artifacts = [make_artifact(f) for f in release_files]
+    artifacts = [make_artifact(f, project=package, version=version) for f in release_files]
     artifacts = prepare_scan_artifacts(artifacts)
     if save_dir:
         from pathlib import Path

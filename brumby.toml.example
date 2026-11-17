@@ -57,6 +57,15 @@
 # [finders.protonmail_account]
 # domains = ["protonmail.com", "pm.me"]  # additional suspicious domains
 
+# PyPI publish attestations (PEP 740), compared between the stable and new
+# release on the package path only (not local/URL compares). Looked up per file
+# from https://pypi.org/integrity/ through [network.metadata]; a failed lookup,
+# e.g. behind a mirror without that endpoint, counts as unknown and never fires.
+# [finders.attestation]
+# enabled = true            # compare attestations between the stable and new release
+# lost = true               # flag a file type attested in stable but not in the new release
+# publisher_changed = true  # flag a new release attested by a different Trusted Publisher repository/account
+
 # assess rates change, not safety: "average" means no worse than yesterday's
 # baseline; "high" means plausibly worse. There is no "low" because finding no
 # regression does not prove either release safe. "too new" means no baseline was

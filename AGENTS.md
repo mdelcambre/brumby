@@ -16,6 +16,7 @@ uv run brumby finders --config path/to/brumby.toml
 This prints each finder's name, scope, kind, content requirement, enabled state, and description. Finder implementations live in `brumby/finders/`:
 
 - `archive.py`: archive structure, names, timestamps, and permissions
+- `attestation.py`: PyPI publish attestations compared between releases
 - `binary.py`: native executable formats and shared libraries
 - `distribution.py`: artifact sets and comparisons between releases
 - `metadata.py`: package metadata, versions, and wheel properties

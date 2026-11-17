@@ -1,14 +1,30 @@
 import io
+import logging
 import tarfile
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, Literal
+from typing import Any, Iterator, Literal
 
 import keke
 import requests
 
-from . import network
+from . import network, pypi
+
+log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Provenance:
+    """PEP 740 publish-attestation state of one PyPI-hosted file.
+
+    publishers holds the raw publisher object of each attestation bundle, e.g.
+    {"kind": "GitHub", "repository": "org/repo", "workflow": "publish.yml",
+    "environment": "pypi"}.
+    """
+
+    attested: bool
+    publishers: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass
@@ -20,8 +36,45 @@ class Artifact:
     size: int
     upload_time: str = ""
     digests: dict[str, str] = field(default_factory=dict)
+    # Set only for files from a PyPI release listing; required for provenance().
+    project: str | None = None
+    version: str | None = None
     _data: bytes | None = field(default=None, repr=False)
     _local_path: Path | None = field(default=None, repr=False)
+    _provenance: Provenance | None = field(default=None, repr=False)
+    _provenance_fetched: bool = field(default=False, repr=False)
+
+    def provenance(self) -> Provenance | None:
+        """Publish-attestation state from PyPI's integrity API, fetched at most once.
+
+        None means unknown -- the file isn't from a PyPI release listing, or the
+        lookup failed -- and callers must not read it as unattested.
+        """
+        if not self._provenance_fetched:
+            self._provenance_fetched = True
+            self._provenance = self._fetch_provenance()
+        return self._provenance
+
+    def _fetch_provenance(self) -> Provenance | None:
+        if self.project is None or self.version is None:
+            return None
+        try:
+            data = pypi.get_provenance(self.project, self.version, self.filename)
+        except (requests.RequestException, ValueError) as exc:
+            log.warning("provenance lookup failed for %s: %s", self.filename, exc)
+            return None
+        if data is None:
+            return Provenance(attested=False)
+        bundles = data.get("attestation_bundles") if isinstance(data, dict) else None
+        if not isinstance(bundles, list):
+            log.warning("unexpected provenance response for %s", self.filename)
+            return None
+        publishers = tuple(
+            bundle["publisher"]
+            for bundle in bundles
+            if isinstance(bundle, dict) and isinstance(bundle.get("publisher"), dict)
+        )
+        return Provenance(attested=bool(bundles), publishers=publishers)
 
     @keke.ktrace("self.filename", "self.url")
     def data(self) -> bytes:
@@ -275,7 +328,9 @@ class ArtifactView:
         return name
 
 
-def make_artifact(file_info: dict) -> Artifact:
+def make_artifact(
+    file_info: dict, project: str | None = None, version: str | None = None
+) -> Artifact:
     packagetype = file_info.get("packagetype", "")
     filename = file_info["filename"]
 
@@ -297,6 +352,8 @@ def make_artifact(file_info: dict) -> Artifact:
         size=file_info.get("size", 0),
         upload_time=file_info.get("upload_time_iso_8601", ""),
         digests=file_info.get("digests", {}),
+        project=project,
+        version=version,
     )
 
 

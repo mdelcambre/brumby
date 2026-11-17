@@ -2,15 +2,18 @@ import datetime
 import logging
 from functools import lru_cache
 from typing import Any
+from urllib.parse import quote
 
 import keke
 import requests
+from packaging.utils import canonicalize_name
 from packaging.version import InvalidVersion, Version
 from requests.adapters import HTTPAdapter, Retry
 
 from . import network
 
 _PYPI_BASE = "https://pypi.org/pypi"
+_INTEGRITY_BASE = "https://pypi.org/integrity"
 
 # PyPI briefly caches the 404 for a version that has only just been published, so
 # treat 404 as retryable when reading a single release. Exhausting these retries
@@ -73,6 +76,29 @@ def get_release_files(
     resp = session.get(url, timeout=30, proxies=proxies)
     resp.raise_for_status()
     return resp.json()["urls"]
+
+
+@keke.ktrace("package", "version", "filename")
+def get_provenance(package: str, version: str, filename: str) -> dict[str, Any] | None:
+    """Return the PEP 740 provenance object for one release file, or None if it has none.
+
+    PyPI's integrity API answers 404 for a file uploaded without attestations,
+    so the caller must already know the file exists (it came from the release's
+    file listing). Deliberately not retried: unlike the release endpoint, a 404
+    here is the ordinary answer rather than a lagging cache. Any other failure,
+    including a non-JSON body from a mirror, raises.
+    """
+    validate_project_name(package)
+    url, proxies = network.prepare_request(
+        "metadata",
+        f"{_INTEGRITY_BASE}/{canonicalize_name(package)}/{quote(version, safe='')}/"
+        f"{quote(filename, safe='')}/provenance",
+    )
+    resp = requests.get(url, timeout=30, proxies=proxies)
+    if resp.status_code == 404:
+        return None
+    resp.raise_for_status()
+    return resp.json()
 
 
 def ensure_release(pkg_info: dict[str, Any], package: str, version: str) -> bool:
