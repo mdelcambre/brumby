@@ -65,6 +65,8 @@
 # enabled = true            # compare attestations between the stable and new release
 # lost = true               # flag a file type attested in stable but not in the new release
 # publisher_changed = true  # flag a new release attested by a different Trusted Publisher repository/account
+# unattested = false        # flag any unattested file in the new release, even if stable was unattested
+#                           # too (roughly half of fresh uploads); for policies that expect attestations
 
 # assess rates change, not safety: "average" means no worse than yesterday's
 # baseline; "high" means plausibly worse. There is no "low" because finding no

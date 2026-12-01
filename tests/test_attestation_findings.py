@@ -204,6 +204,57 @@ def test_check_package_respects_attestation_settings(monkeypatch, setting) -> No
     assert not [d for d in diffs if d[0] == "attestation"]
 
 
+def _unattested(old: list[Artifact], new: list[Artifact], **flags) -> list[tuple]:
+    return find_attestation("pkg", "1.0", old, "1.1", new, {"unattested": True, **flags})
+
+
+def test_unattested_is_off_by_default() -> None:
+    old = [_artifact("pkg-1.0-py3-none-any.whl", _UNATTESTED)]
+    new = [_artifact("pkg-1.1-py3-none-any.whl", _UNATTESTED)]
+
+    assert find_attestation("pkg", "1.0", old, "1.1", new, {}) == []
+
+
+def test_unattested_flags_new_release_even_when_baseline_was_unattested() -> None:
+    old = [_artifact("pkg-1.0-py3-none-any.whl", _UNATTESTED)]
+    new = [
+        _artifact("pkg-1.1-py3-none-any.whl", _UNATTESTED),
+        _artifact("pkg-1.1.tar.gz", _attested()),  # fully attested resource stays quiet
+    ]
+
+    assert _unattested(old, new) == [
+        ("attestation", None, "unattested: wheel (pkg-1.1-py3-none-any.whl)")
+    ]
+
+
+def test_unattested_flags_resource_missing_from_baseline() -> None:
+    old = [_artifact("pkg-1.0.tar.gz", _attested())]
+    new = [_artifact("pkg-1.1.tar.gz", _attested()), _artifact("pkg-1.1-py3-none-any.whl", _UNATTESTED)]
+
+    assert _unattested(old, new) == [
+        ("attestation", None, "unattested: wheel (pkg-1.1-py3-none-any.whl)")
+    ]
+
+
+def test_unattested_does_not_double_count_a_lost_resource() -> None:
+    old = [_artifact("pkg-1.0-py3-none-any.whl", _attested())]
+    new = [_artifact("pkg-1.1-py3-none-any.whl", _UNATTESTED)]
+
+    assert _unattested(old, new) == [
+        ("attestation", "wheel attested", "lost: wheel unattested (pkg-1.1-py3-none-any.whl)")
+    ]
+    assert _unattested(old, new, lost=False) == [
+        ("attestation", None, "unattested: wheel (pkg-1.1-py3-none-any.whl)")
+    ]
+
+
+def test_unattested_ignores_unknown_provenance() -> None:
+    old = [_artifact("pkg-1.0-py3-none-any.whl", _UNATTESTED)]
+    new = [_artifact("pkg-1.1-py3-none-any.whl", None)]
+
+    assert _unattested(old, new) == []
+
+
 def test_attestation_flags_select_checks_and_both_off_skips_lookups(monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(pypi, "get_provenance", lambda *args: calls.append(args))

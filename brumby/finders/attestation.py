@@ -1,22 +1,31 @@
 """PyPI publish attestations (PEP 740), compared between the stable and new release.
 
 Attestations show that a file was uploaded by a Trusted Publisher (a CI
-workflow) rather than with a long-lived API token. Most projects have none, so
-only a change is a signal: a project whose stable release was attested and
-whose new release is not may have been published around its CI, e.g. with a
-stolen token. A valid attestation does not prove the workflow itself was
-uncompromised.
+workflow) rather than with a long-lived API token. A project whose stable
+release was attested and whose new release is not may have been published
+around its CI, e.g. with a stolen token (Ultralytics 8.3.45/8.3.46). A valid
+attestation does not prove the workflow itself was uncompromised.
 
-This is a comparison finder rather than an artifact or release finder because
-the signal only means something relative to a baseline: an unattested single
-release is ordinary, and assess's single-release mode counts raw findings.
-Comparison finders also only run on the PyPI package path, the only path whose
-artifacts can be looked up in PyPI's integrity API.
+Three checks, each a flag under [finders.attestation]:
+
+- lost (on): an attested file type is less attested in the new release.
+- publisher_changed (on): the new release is attested by another repository
+  or account.
+- unattested (off): any file type in the new release has unattested files,
+  whatever the baseline. Off by default because roughly half of fresh PyPI
+  uploads carry no attestations; for policies that expect them.
+
+This is a comparison finder rather than an artifact or release finder so that
+assess's single-release mode, which counts raw findings, never sees an
+unattested release on its own. Comparison finders also only run on the PyPI
+package path, the only path whose artifacts can be looked up in PyPI's
+integrity API.
 
 An artifact whose provenance is unknown (lookup failed, or not a PyPI-hosted
 file) contributes nothing, so a mirror without the integrity API makes this
-finder quiet rather than noisy. Old-side provenance is fetched first and the
-new side is skipped when there is nothing attested to lose.
+finder quiet rather than noisy. Old-side provenance is fetched first, and
+unless unattested is on, the new side is skipped when there is nothing
+attested to lose.
 """
 
 from collections import defaultdict
@@ -55,7 +64,13 @@ def _level(known: list[tuple[Artifact, Provenance]]) -> int | None:
     return 1 if attested else 0
 
 
-def _lost(old_artifacts: list[Artifact], new_artifacts: list[Artifact]) -> list[tuple[str, object, object]]:
+def _unattested_files(known: list[tuple[Artifact, Provenance]]) -> str:
+    return ", ".join(sorted(a.filename for a, p in known if not p.attested))
+
+
+def _lost(
+    old_artifacts: list[Artifact], new_artifacts: list[Artifact]
+) -> dict[str, tuple[str, object, object]]:
     """One result per resource (wheel, sdist format) whose attestation coverage dropped.
 
     Comparing like resources keeps a release that adds an unattested sdist
@@ -64,7 +79,7 @@ def _lost(old_artifacts: list[Artifact], new_artifacts: list[Artifact]) -> list[
     """
     old_by_resource = _by_resource(old_artifacts)
     new_by_resource = _by_resource(new_artifacts)
-    results: list[tuple[str, object, object]] = []
+    results: dict[str, tuple[str, object, object]] = {}
     for resource in sorted(old_by_resource.keys() & new_by_resource.keys()):
         old_level = _level(_known(old_by_resource[resource]))
         if not old_level:
@@ -73,12 +88,28 @@ def _lost(old_artifacts: list[Artifact], new_artifacts: list[Artifact]) -> list[
         new_level = _level(new_known)
         if new_level is None or new_level >= old_level:
             continue
-        unattested = ", ".join(sorted(a.filename for a, p in new_known if not p.attested))
-        results.append((
+        results[resource] = (
             _NAME,
             f"{resource} {_LEVELS[old_level]}",
-            f"lost: {resource} {_LEVELS[new_level]} ({unattested})",
-        ))
+            f"lost: {resource} {_LEVELS[new_level]} ({_unattested_files(new_known)})",
+        )
+    return results
+
+
+def _unattested(
+    new_artifacts: list[Artifact], skip: set[str]
+) -> list[tuple[str, object, object]]:
+    """One result per resource of the new release with unattested files.
+
+    Resources in skip already have a lost result, which says the same thing
+    with the baseline attached; reporting both would count it twice.
+    """
+    results: list[tuple[str, object, object]] = []
+    for resource, artifacts in sorted(_by_resource(new_artifacts).items()):
+        if resource in skip:
+            continue
+        if files := _unattested_files(_known(artifacts)):
+            results.append((_NAME, None, f"unattested: {resource} ({files})"))
     return results
 
 
@@ -127,7 +158,8 @@ def _publisher_changed(
 @register(
     _NAME,
     "PyPI publish attestations got worse: a file type attested in stable is unattested in the new "
-    "release, or a different Trusted Publisher repository/account attested it",
+    "release, or a different Trusted Publisher repository/account attested it "
+    "(optionally: any unattested file in the new release)",
     kind="sketchy",
     scope="comparison",
 )
@@ -139,9 +171,10 @@ def find_attestation(
     new_artifacts: list[Artifact],
     cfg: dict,
 ) -> list[tuple[str, object, object]]:
-    results: list[tuple[str, object, object]] = []
-    if cfg.get("lost", True):
-        results.extend(_lost(old_artifacts, new_artifacts))
+    lost = _lost(old_artifacts, new_artifacts) if cfg.get("lost", True) else {}
+    results = list(lost.values())
+    if cfg.get("unattested", False):
+        results.extend(_unattested(new_artifacts, skip=set(lost)))
     if cfg.get("publisher_changed", True):
         results.extend(_publisher_changed(old_artifacts, new_artifacts))
     return results
